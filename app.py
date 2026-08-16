@@ -1,0 +1,237 @@
+from flask import Flask, request, jsonify, send_file, Response
+from google import genai
+import firebase_admin
+from firebase_admin import credentials, auth
+import edge_tts
+import asyncio
+import os
+import uuid
+import json
+import base64
+from datetime import datetime
+
+# ============================================================
+# MALIYA AI - SINGLE FILE WEB APP
+# ============================================================
+
+app = Flask(__name__)
+
+# Embedded frontend
+_INDEX = base64.b64decode("PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9InNpIj4KCjxoZWFkPgoKICAgIDxtZXRhIGNoYXJzZXQ9IlVURi04Ij4KCiAgICA8bWV0YQogICAgICAgIG5hbWU9InZpZXdwb3J0IgogICAgICAgIGNvbnRlbnQ9IndpZHRoPWRldmljZS13aWR0aCwgaW5pdGlhbC1zY2FsZT0xLjAiCiAgICA+CgogICAgPHRpdGxlPk1hbGl5YSBBSTwvdGl0bGU+CgogICAgPGxpbmsKICAgICAgICByZWw9InN0eWxlc2hlZXQiCiAgICAgICAgaHJlZj0iL3N0eWxlLmNzcyIKICAgID4KCjwvaGVhZD4KCgo8Ym9keT4KCgo8IS0tID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gLS0+CjwhLS0gSEVBREVSIC0tPgo8IS0tID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gLS0+Cgo8aGVhZGVyIGNsYXNzPSJoZWFkZXIiPgoKICAgIDxkaXYgY2xhc3M9ImxvZ28iPgoKICAgICAgICA8ZGl2IGNsYXNzPSJsb2dvLWljb24iPgogICAgICAgICAgICDwn6SWCiAgICAgICAgPC9kaXY+CgogICAgICAgIDxkaXYgY2xhc3M9ImxvZ28tdGV4dCI+CgogICAgICAgICAgICA8aDE+TWFsaXlhIEFJPC9oMT4KCiAgICAgICAgICAgIDxzcGFuPgogICAgICAgICAgICAgICAgUGVyc29uYWwgQUkgQXNzaXN0YW50CiAgICAgICAgICAgIDwvc3Bhbj4KCiAgICAgICAgPC9kaXY+CgogICAgPC9kaXY+CgoKICAgIDxkaXYgY2xhc3M9ImhlYWRlci1idXR0b25zIj4KCgogICAgICAgIDwhLS0gTUVNT1JZIC0tPgoKICAgICAgICA8YnV0dG9uCiAgICAgICAgICAgIGlkPSJtZW1vcnlCdXR0b24iCiAgICAgICAgICAgIGNsYXNzPSJoZWFkZXItYnV0dG9uIgogICAgICAgICAgICB0aXRsZT0iTWVtb3J5IgogICAgICAgID4KICAgICAgICAgICAg8J+noAogICAgICAgIDwvYnV0dG9uPgoKCiAgICAgICAgPCEtLSBTRVRUSU5HUyAtLT4KCiAgICAgICAgPGJ1dHRvbgogICAgICAgICAgICBpZD0ic2V0dGluZ3NCdXR0b24iCiAgICAgICAgICAgIGNsYXNzPSJoZWFkZXItYnV0dG9uIgogICAgICAgICAgICB0aXRsZT0iU2V0dGluZ3MiCiAgICAgICAgPgogICAgICAgICAgICDimpnvuI8KICAgICAgICA8L2J1dHRvbj4KCgogICAgICAgIDwhLS0gQUNDT1VOVCAtLT4KCiAgICAgICAgPGJ1dHRvbgogICAgICAgICAgICBpZD0iYWNjb3VudEJ1dHRvbiIKICAgICAgICAgICAgY2xhc3M9ImFjY291bnQtYnV0dG9uIgogICAgICAgICAgICB0aXRsZT0iQWNjb3VudCIKICAgICAgICAgICAgdHlwZT0iYnV0dG9uIgogICAgICAgID4KCiAgICAgICAgICAgIDxpbWcKICAgICAgICAgICAgICAgIGlkPSJhY2NvdW50UGhvdG8iCiAgICAgICAgICAgICAgICBzcmM9IiIKICAgICAgICAgICAgICAgIGFsdD0iQWNjb3VudCIKICAgICAgICAgICAgPgoKICAgICAgICAgICAgPHNwYW4gaWQ9ImFjY291bnROYW1lIj4KICAgICAgICAgICAgICAgIEFjY291bnQKICAgICAgICAgICAgPC9zcGFuPgoKICAgICAgICAgICAgPHNwYW4gY2xhc3M9ImFjY291bnQtYXJyb3ciPgogICAgICAgICAgICAgICAg4pa+CiAgICAgICAgICAgIDwvc3Bhbj4KCiAgICAgICAgPC9idXR0b24+CgoKICAgICAgICA8IS0tIEFDQ09VTlQgTUVOVSAtLT4KCiAgICAgICAgPGRpdgogICAgICAgICAgICBpZD0iYWNjb3VudE1lbnUiCiAgICAgICAgICAgIGNsYXNzPSJhY2NvdW50LW1lbnUiCiAgICAgICAgPgoKICAgICAgICAgICAgPGRpdiBjbGFzcz0iYWNjb3VudC1tZW51LXVzZXIiPgoKICAgICAgICAgICAgICAgIDxpbWcKICAgICAgICAgICAgICAgICAgICBpZD0ibWVudVBob3RvIgogICAgICAgICAgICAgICAgICAgIHNyYz0iIgogICAgICAgICAgICAgICAgICAgIGFsdD0iUHJvZmlsZSIKICAgICAgICAgICAgICAgID4KCiAgICAgICAgICAgICAgICA8ZGl2PgoKICAgICAgICAgICAgICAgICAgICA8c3Ryb25nIGlkPSJtZW51TmFtZSI+CiAgICAgICAgICAgICAgICAgICAgICAgIFVzZXIKICAgICAgICAgICAgICAgICAgICA8L3N0cm9uZz4KCiAgICAgICAgICAgICAgICAgICAgPHNwYW4gaWQ9Im1lbnVFbWFpbCI+CiAgICAgICAgICAgICAgICAgICAgICAgIHVzZXJAZW1haWwuY29tCiAgICAgICAgICAgICAgICAgICAgPC9zcGFuPgoKICAgICAgICAgICAgICAgIDwvZGl2PgoKICAgICAgICAgICAgPC9kaXY+CgoKICAgICAgICAgICAgPGRpdiBjbGFzcz0iYWNjb3VudC1kaXZpZGVyIj48L2Rpdj4KCgogICAgICAgICAgICA8YnV0dG9uCiAgICAgICAgICAgICAgICBpZD0ibG9nb3V0QnV0dG9uIgogICAgICAgICAgICAgICAgY2xhc3M9ImxvZ291dC1idXR0b24iCiAgICAgICAgICAgICAgICB0eXBlPSJidXR0b24iCiAgICAgICAgICAgID4KCiAgICAgICAgICAgICAgICDwn5qqCgogICAgICAgICAgICAgICAgPHNwYW4+CiAgICAgICAgICAgICAgICAgICAgTG9nb3V0CiAgICAgICAgICAgICAgICA8L3NwYW4+CgogICAgICAgICAgICA8L2J1dHRvbj4KCiAgICAgICAgPC9kaXY+CgogICAgPC9kaXY+Cgo8L2hlYWRlcj4KCgoKPCEtLSA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09IC0tPgo8IS0tIENIQVQgLS0+CjwhLS0gPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PSAtLT4KCjxtYWluIGNsYXNzPSJjaGF0LWNvbnRhaW5lciI+CgogICAgPGRpdgogICAgICAgIGlkPSJjaGF0IgogICAgICAgIGNsYXNzPSJjaGF0IgogICAgPgoKICAgICAgICA8ZGl2IGNsYXNzPSJtZXNzYWdlIGFpLW1lc3NhZ2UiPgoKICAgICAgICAgICAgPGRpdiBjbGFzcz0iYXZhdGFyIj4KICAgICAgICAgICAgICAgIPCfpJYKICAgICAgICAgICAgPC9kaXY+CgogICAgICAgICAgICA8ZGl2IGNsYXNzPSJidWJibGUiPgoKICAgICAgICAgICAgICAgIOC2huC2uuC3lOC2tuC3neC3gOC2seC3iiEg8J+RiwoKICAgICAgICAgICAgICAgIDxicj48YnI+CgogICAgICAgICAgICAgICAg4La44La4IDxiPk1hbGl5YSBBSTwvYj4uCgogICAgICAgICAgICAgICAgPGJyPjxicj4KCiAgICAgICAgICAgICAgICDgtpTgtrbgtqcg4La44LanIG1lc3NhZ2Ug4LaR4Laa4Laa4LeKIHR5cGUKICAgICAgICAgICAgICAgIOC2muC2u+C2seC3iuC2sSDgt4Tgt50g8J+OpCB2b2ljZSDgtpHgtprgt5ngtrHgt4og4Laa4Lat4LePCiAgICAgICAgICAgICAgICDgtprgtrvgtrHgt4rgtrEg4La04LeU4LeF4LeU4LeA4Lax4LeKLgoKICAgICAgICAgICAgPC9kaXY+CgogICAgICAgIDwvZGl2PgoKICAgIDwvZGl2PgoKPC9tYWluPgoKCgo8IS0tID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gLS0+CjwhLS0gSU5QVVQgLS0+CjwhLS0gPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PSAtLT4KCjxkaXYgY2xhc3M9ImlucHV0LWFyZWEiPgoKICAgIDxpbnB1dAogICAgICAgIGlkPSJtZXNzYWdlSW5wdXQiCiAgICAgICAgdHlwZT0idGV4dCIKICAgICAgICBwbGFjZWhvbGRlcj0iTWFsaXlhIEFJIOC2pyBtZXNzYWdlIOC2keC2muC2muC3iiB0eXBlIOC2muC2u+C2seC3iuC2sS4uLiIKICAgICAgICBhdXRvY29tcGxldGU9Im9mZiIKICAgICAgICBkaXNhYmxlZAogICAgPgoKCiAgICA8YnV0dG9uCiAgICAgICAgaWQ9Im1pY0J1dHRvbiIKICAgICAgICBjbGFzcz0ibWljLWJ1dHRvbiIKICAgICAgICB0aXRsZT0iVm9pY2UgSW5wdXQiCiAgICAgICAgdHlwZT0iYnV0dG9uIgogICAgICAgIGRpc2FibGVkCiAgICA+CiAgICAgICAg8J+OpAogICAgPC9idXR0b24+CgoKICAgIDxidXR0b24KICAgICAgICBpZD0ic2VuZEJ1dHRvbiIKICAgICAgICBjbGFzcz0ic2VuZC1idXR0b24iCiAgICAgICAgdGl0bGU9IlNlbmQiCiAgICAgICAgdHlwZT0iYnV0dG9uIgogICAgICAgIGRpc2FibGVkCiAgICA+CiAgICAgICAg4p6kCiAgICA8L2J1dHRvbj4KCjwvZGl2PgoKCgo8IS0tID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gLS0+CjwhLS0gTUVNT1JZIFBBTkVMIC0tPgo8IS0tID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gLS0+Cgo8ZGl2CiAgICBpZD0ibWVtb3J5UGFuZWwiCiAgICBjbGFzcz0ic2lkZS1wYW5lbCBtZW1vcnktcGFuZWwiCj4KCiAgICA8ZGl2IGNsYXNzPSJwYW5lbC1oZWFkZXIiPgoKICAgICAgICA8aDI+CiAgICAgICAgICAgIPCfp6AgTWFsaXlhIEFJIE1lbW9yeQogICAgICAgIDwvaDI+CgogICAgICAgIDxidXR0b24KICAgICAgICAgICAgaWQ9ImNsb3NlTWVtb3J5IgogICAgICAgICAgICBjbGFzcz0iY2xvc2UtYnV0dG9uIgogICAgICAgICAgICB0eXBlPSJidXR0b24iCiAgICAgICAgPgogICAgICAgICAgICDinJUKICAgICAgICA8L2J1dHRvbj4KCiAgICA8L2Rpdj4KCgogICAgPGRpdiBpZD0ibWVtb3J5TGlzdCI+CgogICAgICAgIDxwIGNsYXNzPSJlbXB0eS1tZW1vcnkiPgogICAgICAgICAgICBNZW1vcnkgbG9hZGluZy4uLgogICAgICAgIDwvcD4KCiAgICA8L2Rpdj4KCgogICAgPGJ1dHRvbgogICAgICAgIGlkPSJjbGVhck1lbW9yeSIKICAgICAgICBjbGFzcz0iY2xlYXItbWVtb3J5IgogICAgICAgIHR5cGU9ImJ1dHRvbiIKICAgID4KICAgICAgICDwn5eR77iPIENsZWFyIE1lbW9yeQogICAgPC9idXR0b24+Cgo8L2Rpdj4KCgoKPCEtLSA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09IC0tPgo8IS0tIFNFVFRJTkdTIFBBTkVMIC0tPgo8IS0tID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gLS0+Cgo8ZGl2CiAgICBpZD0ic2V0dGluZ3NQYW5lbCIKICAgIGNsYXNzPSJzaWRlLXBhbmVsIHNldHRpbmdzLXBhbmVsIgo+CgogICAgPGRpdiBjbGFzcz0icGFuZWwtaGVhZGVyIj4KCiAgICAgICAgPGgyPgogICAgICAgICAgICDimpnvuI8gU2V0dGluZ3MKICAgICAgICA8L2gyPgoKICAgICAgICA8YnV0dG9uCiAgICAgICAgICAgIGlkPSJjbG9zZVNldHRpbmdzIgogICAgICAgICAgICBjbGFzcz0iY2xvc2UtYnV0dG9uIgogICAgICAgICAgICB0eXBlPSJidXR0b24iCiAgICAgICAgPgogICAgICAgICAgICDinJUKICAgICAgICA8L2J1dHRvbj4KCiAgICA8L2Rpdj4KCgogICAgPCEtLSBWT0lDRSBPVVRQVVQgLS0+CgogICAgPGRpdiBjbGFzcz0ic2V0dGluZy1pdGVtIj4KCiAgICAgICAgPGxhYmVsPgogICAgICAgICAgICDwn5SKIFZvaWNlIE91dHB1dAogICAgICAgIDwvbGFiZWw+CgogICAgICAgIDxsYWJlbCBjbGFzcz0ic3dpdGNoIj4KCiAgICAgICAgICAgIDxpbnB1dAogICAgICAgICAgICAgICAgdHlwZT0iY2hlY2tib3giCiAgICAgICAgICAgICAgICBpZD0idm9pY2VPdXRwdXQiCiAgICAgICAgICAgID4KCiAgICAgICAgICAgIDxzcGFuIGNsYXNzPSJzbGlkZXIiPjwvc3Bhbj4KCiAgICAgICAgPC9sYWJlbD4KCiAgICA8L2Rpdj4KCgogICAgPCEtLSBWT0lDRSBJTlBVVCAtLT4KCiAgICA8ZGl2IGNsYXNzPSJzZXR0aW5nLWl0ZW0iPgoKICAgICAgICA8bGFiZWw+CiAgICAgICAgICAgIPCfjqQgVm9pY2UgSW5wdXQKICAgICAgICA8L2xhYmVsPgoKICAgICAgICA8bGFiZWwgY2xhc3M9InN3aXRjaCI+CgogICAgICAgICAgICA8aW5wdXQKICAgICAgICAgICAgICAgIHR5cGU9ImNoZWNrYm94IgogICAgICAgICAgICAgICAgaWQ9InZvaWNlSW5wdXQiCiAgICAgICAgICAgICAgICBjaGVja2VkCiAgICAgICAgICAgID4KCiAgICAgICAgICAgIDxzcGFuIGNsYXNzPSJzbGlkZXIiPjwvc3Bhbj4KCiAgICAgICAgPC9sYWJlbD4KCiAgICA8L2Rpdj4KCgogICAgPCEtLSBWT0lDRSBTUEVFRCAtLT4KCiAgICA8ZGl2IGNsYXNzPSJzZXR0aW5nLWl0ZW0gdmVydGljYWwiPgoKICAgICAgICA8bGFiZWw+CiAgICAgICAgICAgIPCflIogVm9pY2UgU3BlZWQKICAgICAgICA8L2xhYmVsPgoKICAgICAgICA8aW5wdXQKICAgICAgICAgICAgaWQ9InZvaWNlU3BlZWQiCiAgICAgICAgICAgIHR5cGU9InJhbmdlIgogICAgICAgICAgICBtaW49IjAuNSIKICAgICAgICAgICAgbWF4PSIxLjUiCiAgICAgICAgICAgIHN0ZXA9IjAuMSIKICAgICAgICAgICAgdmFsdWU9IjEiCiAgICAgICAgPgoKICAgIDwvZGl2PgoKPC9kaXY+CgoKCjwhLS0gPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PSAtLT4KPCEtLSBGSVJFQkFTRSAtLT4KPCEtLSA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09IC0tPgoKPHNjcmlwdCB0eXBlPSJtb2R1bGUiPgoKaW1wb3J0IHsKICAgIGluaXRpYWxpemVBcHAKfQpmcm9tCiJodHRwczovL3d3dy5nc3RhdGljLmNvbS9maXJlYmFzZWpzLzEwLjEyLjIvZmlyZWJhc2UtYXBwLmpzIjsKCgppbXBvcnQgewogICAgZ2V0QXV0aCwKICAgIG9uQXV0aFN0YXRlQ2hhbmdlZCwKICAgIHNpZ25PdXQKfQpmcm9tCiJodHRwczovL3d3dy5nc3RhdGljLmNvbS9maXJlYmFzZWpzLzEwLjEyLjIvZmlyZWJhc2UtYXV0aC5qcyI7CgoKCi8qID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09CiAgIEZJUkVCQVNFIENPTkZJRwogICA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PSAqLwoKY29uc3QgZmlyZWJhc2VDb25maWcgPSB7CgogICAgYXBpS2V5OgogICAgICAgICJBSXphU3lEU0xPcVhrZEZZdS1wWlpsR2k3S0YwQ09iUFBKdEp4czgiLAoKICAgIGF1dGhEb21haW46CiAgICAgICAgIm1hbGl5YS1haS5maXJlYmFzZWFwcC5jb20iLAoKICAgIHByb2plY3RJZDoKICAgICAgICAibWFsaXlhLWFpIiwKCiAgICBzdG9yYWdlQnVja2V0OgogICAgICAgICJtYWxpeWEtYWkuZmlyZWJhc2VzdG9yYWdlLmFwcCIsCgogICAgbWVzc2FnaW5nU2VuZGVySWQ6CiAgICAgICAgIjEwNzg4MzYwNDM0MjAiLAoKICAgIGFwcElkOgogICAgICAgICIxOjEwNzg4MzYwNDM0MjA6d2ViOmEwOGE1YzY2OWI1NDIyOWZlY2Q3NTkiLAoKICAgIG1lYXN1cmVtZW50SWQ6CiAgICAgICAgIkctS1kyNlBLMjE5WiIKCn07CgoKCi8qID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09CiAgIElOSVRJQUxJWkUgRklSRUJBU0UKICAgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gKi8KCmNvbnN0IGZpcmViYXNlQXBwID0KICAgIGluaXRpYWxpemVBcHAoCiAgICAgICAgZmlyZWJhc2VDb25maWcKICAgICk7CgoKY29uc3QgYXV0aCA9CiAgICBnZXRBdXRoKAogICAgICAgIGZpcmViYXNlQXBwCiAgICApOwoKCgovKiA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PQogICBNQUtFIEFVVEggQVZBSUxBQkxFIFRPIHNjcmlwdC5qcwogICA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PSAqLwoKd2luZG93Lm1hbGl5YUF1dGggPQogICAgYXV0aDsKCgoKLyogPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0KICAgTE9HT1VUIEZVTkNUSU9OCiAgID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09ICovCgp3aW5kb3cubWFsaXlhTG9nb3V0ID0KICAgIGFzeW5jIGZ1bmN0aW9uICgpIHsKCiAgICAgICAgYXdhaXQgc2lnbk91dCgKICAgICAgICAgICAgYXV0aAogICAgICAgICk7CgogICAgICAgIHdpbmRvdy5sb2NhdGlvbi5ocmVmID0KICAgICAgICAgICAgIi9sb2dpbi5odG1sIjsKCiAgICB9OwoKCgovKiA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PQogICBBVVRIIFNUQVRFCiAgID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09ICovCgpvbkF1dGhTdGF0ZUNoYW5nZWQoCiAgICBhdXRoLAogICAgZnVuY3Rpb24gKHVzZXIpIHsKCiAgICAgICAgY29uc29sZS5sb2coCiAgICAgICAgICAgICLwn5SlIEZpcmViYXNlIGF1dGggc3RhdGU6IiwKICAgICAgICAgICAgdXNlcgogICAgICAgICk7CgoKICAgICAgICAvKiA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0KICAgICAgICAgICBOT1QgTE9HR0VEIElOCiAgICAgICAgICAgPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09ICovCgogICAgICAgIGlmICghdXNlcikgewoKICAgICAgICAgICAgd2luZG93Lm1hbGl5YVVzZXIgPQogICAgICAgICAgICAgICAgbnVsbDsKCgogICAgICAgICAgICB3aW5kb3cubG9jYXRpb24uaHJlZiA9CiAgICAgICAgICAgICAgICAiL2xvZ2luLmh0bWwiOwoKICAgICAgICAgICAgcmV0dXJuOwoKICAgICAgICB9CgoKICAgICAgICAvKiA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0KICAgICAgICAgICBMT0dHRUQgSU4KICAgICAgICAgICA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gKi8KCiAgICAgICAgd2luZG93Lm1hbGl5YVVzZXIgPQogICAgICAgICAgICB1c2VyOwoKCiAgICAgICAgY29uc29sZS5sb2coCiAgICAgICAgICAgICLinIUgTWFsaXlhIEFJIGxvZ2dlZCBpbjoiLAogICAgICAgICAgICB1c2VyLmVtYWlsCiAgICAgICAgKTsKCgogICAgICAgIC8qID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PQogICAgICAgICAgIFNFTkQgRVZFTlQKICAgICAgICAgICA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0gKi8KCiAgICAgICAgZG9jdW1lbnQuZGlzcGF0Y2hFdmVudCgKCiAgICAgICAgICAgIG5ldyBDdXN0b21FdmVudCgKICAgICAgICAgICAgICAgICJtYWxpeWEtYXV0aC1yZWFkeSIsCiAgICAgICAgICAgICAgICB7CiAgICAgICAgICAgICAgICAgICAgZGV0YWlsOiB1c2VyCiAgICAgICAgICAgICAgICB9CiAgICAgICAgICAgICkKCiAgICAgICAgKTsKCiAgICB9Cik7Cgo8L3NjcmlwdD4KCgoKPCEtLSA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09IC0tPgo8IS0tIE1BSU4gSkFWQVNDUklQVCAtLT4KPCEtLSA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09IC0tPgoKPHNjcmlwdAogICAgc3JjPSIvc2NyaXB0LmpzIgo+PC9zY3JpcHQ+CgoKPC9ib2R5PgoKPC9odG1sPg==").decode("utf-8")
+_LOGIN = base64.b64decode("PCFET0NUWVBFIGh0bWw+CjxodG1sIGxhbmc9ImVuIj4KCjxoZWFkPgoKICAgIDxtZXRhIGNoYXJzZXQ9IlVURi04Ij4KCiAgICA8bWV0YQogICAgICAgIG5hbWU9InZpZXdwb3J0IgogICAgICAgIGNvbnRlbnQ9IndpZHRoPWRldmljZS13aWR0aCwgaW5pdGlhbC1zY2FsZT0xLjAiCiAgICA+CgogICAgPHRpdGxlPkxvZ2luIHwgTWFsaXlhIEFJPC90aXRsZT4KCiAgICA8c3R5bGU+CgogICAgICAgICogewogICAgICAgICAgICBib3gtc2l6aW5nOiBib3JkZXItYm94OwogICAgICAgICAgICBtYXJnaW46IDA7CiAgICAgICAgICAgIHBhZGRpbmc6IDA7CiAgICAgICAgfQoKICAgICAgICBib2R5IHsKCiAgICAgICAgICAgIG1pbi1oZWlnaHQ6IDEwMHZoOwoKICAgICAgICAgICAgZGlzcGxheTogZmxleDsKCiAgICAgICAgICAgIGFsaWduLWl0ZW1zOiBjZW50ZXI7CgogICAgICAgICAgICBqdXN0aWZ5LWNvbnRlbnQ6IGNlbnRlcjsKCiAgICAgICAgICAgIGZvbnQtZmFtaWx5OiBBcmlhbCwgc2Fucy1zZXJpZjsKCiAgICAgICAgICAgIGJhY2tncm91bmQ6CiAgICAgICAgICAgICAgICByYWRpYWwtZ3JhZGllbnQoCiAgICAgICAgICAgICAgICAgICAgY2lyY2xlIGF0IHRvcCwKICAgICAgICAgICAgICAgICAgICAjMWQyYjU1LAogICAgICAgICAgICAgICAgICAgICMwNzBiMTYgNjUlCiAgICAgICAgICAgICAgICApOwoKICAgICAgICAgICAgY29sb3I6IHdoaXRlOwoKICAgICAgICAgICAgcGFkZGluZzogMjBweDsKICAgICAgICB9CgoKICAgICAgICAubG9naW4tYm94IHsKCiAgICAgICAgICAgIHdpZHRoOiAxMDAlOwoKICAgICAgICAgICAgbWF4LXdpZHRoOiA0MjBweDsKCiAgICAgICAgICAgIHBhZGRpbmc6IDQwcHggMzBweDsKCiAgICAgICAgICAgIHRleHQtYWxpZ246IGNlbnRlcjsKCiAgICAgICAgICAgIGJhY2tncm91bmQ6IHJnYmEoCiAgICAgICAgICAgICAgICAxNSwKICAgICAgICAgICAgICAgIDIzLAogICAgICAgICAgICAgICAgNDIsCiAgICAgICAgICAgICAgICAwLjkyCiAgICAgICAgICAgICk7CgogICAgICAgICAgICBib3JkZXI6IDFweCBzb2xpZCAjMmQzOTVhOwoKICAgICAgICAgICAgYm9yZGVyLXJhZGl1czogMjVweDsKCiAgICAgICAgICAgIGJveC1zaGFkb3c6CiAgICAgICAgICAgICAgICAwIDIwcHggNjBweAogICAgICAgICAgICAgICAgcmdiYSgwLCAwLCAwLCAwLjQ1KTsKICAgICAgICB9CgoKICAgICAgICAubG9nbyB7CgogICAgICAgICAgICBmb250LXNpemU6IDYwcHg7CgogICAgICAgICAgICBtYXJnaW4tYm90dG9tOiAxNXB4OwogICAgICAgIH0KCgogICAgICAgIGgxIHsKCiAgICAgICAgICAgIGZvbnQtc2l6ZTogMjhweDsKCiAgICAgICAgICAgIG1hcmdpbi1ib3R0b206IDhweDsKICAgICAgICB9CgoKICAgICAgICAuc3VidGl0bGUgewoKICAgICAgICAgICAgY29sb3I6ICM4Yzk4YjU7CgogICAgICAgICAgICBtYXJnaW4tYm90dG9tOiAzMHB4OwoKICAgICAgICAgICAgbGluZS1oZWlnaHQ6IDEuNTsKICAgICAgICB9CgoKICAgICAgICAjZ29vZ2xlTG9naW4gewoKICAgICAgICAgICAgd2lkdGg6IDEwMCU7CgogICAgICAgICAgICBoZWlnaHQ6IDUycHg7CgogICAgICAgICAgICBib3JkZXI6IG5vbmU7CgogICAgICAgICAgICBib3JkZXItcmFkaXVzOiAxM3B4OwoKICAgICAgICAgICAgYmFja2dyb3VuZDogd2hpdGU7CgogICAgICAgICAgICBjb2xvcjogIzIwMjEyNDsKCiAgICAgICAgICAgIGZvbnQtc2l6ZTogMTVweDsKCiAgICAgICAgICAgIGZvbnQtd2VpZ2h0OiBib2xkOwoKICAgICAgICAgICAgY3Vyc29yOiBwb2ludGVyOwoKICAgICAgICAgICAgZGlzcGxheTogZmxleDsKCiAgICAgICAgICAgIGFsaWduLWl0ZW1zOiBjZW50ZXI7CgogICAgICAgICAgICBqdXN0aWZ5LWNvbnRlbnQ6IGNlbnRlcjsKCiAgICAgICAgICAgIGdhcDogMTJweDsKCiAgICAgICAgICAgIHRyYW5zaXRpb246IDAuMnM7CiAgICAgICAgfQoKCiAgICAgICAgI2dvb2dsZUxvZ2luOmhvdmVyIHsKCiAgICAgICAgICAgIHRyYW5zZm9ybTogdHJhbnNsYXRlWSgtMnB4KTsKCiAgICAgICAgICAgIGJveC1zaGFkb3c6CiAgICAgICAgICAgICAgICAwIDhweCAyNXB4CiAgICAgICAgICAgICAgICByZ2JhKDAsMCwwLDAuMjUpOwogICAgICAgIH0KCgogICAgICAgIC5nb29nbGUtaWNvbiB7CgogICAgICAgICAgICBmb250LXNpemU6IDIwcHg7CiAgICAgICAgfQoKCiAgICAgICAgI3N0YXR1cyB7CgogICAgICAgICAgICBtYXJnaW4tdG9wOiAyMHB4OwoKICAgICAgICAgICAgbWluLWhlaWdodDogMjJweDsKCiAgICAgICAgICAgIGNvbG9yOiAjOGM5OGI1OwoKICAgICAgICAgICAgZm9udC1zaXplOiAxM3B4OwogICAgICAgIH0KCgogICAgICAgIC5mb290ZXIgewoKICAgICAgICAgICAgbWFyZ2luLXRvcDogMzBweDsKCiAgICAgICAgICAgIGNvbG9yOiAjNWY2Yjg3OwoKICAgICAgICAgICAgZm9udC1zaXplOiAxMXB4OwogICAgICAgIH0KCiAgICA8L3N0eWxlPgoKPC9oZWFkPgoKCjxib2R5PgoKCiAgICA8ZGl2IGNsYXNzPSJsb2dpbi1ib3giPgoKICAgICAgICA8ZGl2IGNsYXNzPSJsb2dvIj4KICAgICAgICAgICAg8J+klgogICAgICAgIDwvZGl2PgoKCiAgICAgICAgPGgxPgogICAgICAgICAgICBNYWxpeWEgQUkKICAgICAgICA8L2gxPgoKCiAgICAgICAgPHAgY2xhc3M9InN1YnRpdGxlIj4KCiAgICAgICAgICAgIFlvdXIgcGVyc29uYWwgQUkgYXNzaXN0YW50CgogICAgICAgICAgICA8YnI+CgogICAgICAgICAgICBHb29nbGUgQWNjb3VudCDgtpHgtprgt5ngtrHgt4ogbG9naW4g4LeA4LeZ4Lax4LeK4LaxLgoKICAgICAgICA8L3A+CgoKICAgICAgICA8YnV0dG9uIGlkPSJnb29nbGVMb2dpbiI+CgogICAgICAgICAgICA8c3BhbiBjbGFzcz0iZ29vZ2xlLWljb24iPgogICAgICAgICAgICAgICAgRwogICAgICAgICAgICA8L3NwYW4+CgogICAgICAgICAgICBDb250aW51ZSB3aXRoIEdvb2dsZQoKICAgICAgICA8L2J1dHRvbj4KCgogICAgICAgIDxkaXYgaWQ9InN0YXR1cyI+PC9kaXY+CgoKICAgICAgICA8ZGl2IGNsYXNzPSJmb290ZXIiPgoKICAgICAgICAgICAgTWFsaXlhIEFJCgogICAgICAgIDwvZGl2PgoKICAgIDwvZGl2PgoKCgogICAgPCEtLSBGaXJlYmFzZSAtLT4KCiAgICA8c2NyaXB0IHR5cGU9Im1vZHVsZSI+CgogICAgICAgIGltcG9ydCB7CiAgICAgICAgICAgIGluaXRpYWxpemVBcHAKICAgICAgICB9IGZyb20KICAgICAgICAiaHR0cHM6Ly93d3cuZ3N0YXRpYy5jb20vZmlyZWJhc2Vqcy8xMC4xMi4yL2ZpcmViYXNlLWFwcC5qcyI7CgoKICAgICAgICBpbXBvcnQgewogICAgICAgICAgICBnZXRBdXRoLAogICAgICAgICAgICBHb29nbGVBdXRoUHJvdmlkZXIsCiAgICAgICAgICAgIHNpZ25JbldpdGhQb3B1cCwKICAgICAgICAgICAgb25BdXRoU3RhdGVDaGFuZ2VkCiAgICAgICAgfSBmcm9tCiAgICAgICAgImh0dHBzOi8vd3d3LmdzdGF0aWMuY29tL2ZpcmViYXNlanMvMTAuMTIuMi9maXJlYmFzZS1hdXRoLmpzIjsKCgogICAgICAgIC8vID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0KICAgICAgICAvLyDwn5SlIFlPVVIgRklSRUJBU0UgQ09ORklHCiAgICAgICAgLy8gPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PQoKICAgICAgICBjb25zdCBmaXJlYmFzZUNvbmZpZyA9IHsKICBhcGlLZXk6ICJBSXphU3lEU0xPcVhrZEZZdS1wWlpsR2k3S0YwQ09iUFBKdEp4czgiLAogIGF1dGhEb21haW46ICJtYWxpeWEtYWkuZmlyZWJhc2VhcHAuY29tIiwKICBwcm9qZWN0SWQ6ICJtYWxpeWEtYWkiLAogIHN0b3JhZ2VCdWNrZXQ6ICJtYWxpeWEtYWkuZmlyZWJhc2VzdG9yYWdlLmFwcCIsCiAgbWVzc2FnaW5nU2VuZGVySWQ6ICIxMDc4ODM2MDQzNDIwIiwKICBhcHBJZDogIjE6MTA3ODgzNjA0MzQyMDp3ZWI6YTA4YTVjNjY5YjU0MjI5ZmVjZDc1OSIsCiAgbWVhc3VyZW1lbnRJZDogIkctS1kyNlBLMjE5WiIKfTsKICAgICAgICAvLyA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09CiAgICAgICAgLy8gRklSRUJBU0UKICAgICAgICAvLyA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09CgogICAgICAgIGNvbnN0IGFwcCA9CiAgICAgICAgICAgIGluaXRpYWxpemVBcHAoCiAgICAgICAgICAgICAgICBmaXJlYmFzZUNvbmZpZwogICAgICAgICAgICApOwoKCiAgICAgICAgY29uc3QgYXV0aCA9CiAgICAgICAgICAgIGdldEF1dGgoYXBwKTsKCgogICAgICAgIGNvbnN0IHByb3ZpZGVyID0KICAgICAgICAgICAgbmV3IEdvb2dsZUF1dGhQcm92aWRlcigpOwoKCiAgICAgICAgY29uc3QgYnV0dG9uID0KICAgICAgICAgICAgZG9jdW1lbnQuZ2V0RWxlbWVudEJ5SWQoCiAgICAgICAgICAgICAgICAiZ29vZ2xlTG9naW4iCiAgICAgICAgICAgICk7CgoKICAgICAgICBjb25zdCBzdGF0dXMgPQogICAgICAgICAgICBkb2N1bWVudC5nZXRFbGVtZW50QnlJZCgKICAgICAgICAgICAgICAgICJzdGF0dXMiCiAgICAgICAgICAgICk7CgoKICAgICAgICAvLyA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09CiAgICAgICAgLy8gQ0hFQ0sgTE9HSU4KICAgICAgICAvLyA9PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09CgogICAgICAgIG9uQXV0aFN0YXRlQ2hhbmdlZCgKICAgICAgICAgICAgYXV0aCwKICAgICAgICAgICAgZnVuY3Rpb24odXNlcikgewoKICAgICAgICAgICAgICAgIGlmICh1c2VyKSB7CgogICAgICAgICAgICAgICAgICAgIHdpbmRvdy5sb2NhdGlvbi5ocmVmID0KICAgICAgICAgICAgICAgICAgICAgICAgIi8iOwoKICAgICAgICAgICAgICAgIH0KCiAgICAgICAgICAgIH0KICAgICAgICApOwoKCiAgICAgICAgLy8gPT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PQogICAgICAgIC8vIEdPT0dMRSBMT0dJTgogICAgICAgIC8vID09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0KCiAgICAgICAgYnV0dG9uLmFkZEV2ZW50TGlzdGVuZXIoCiAgICAgICAgICAgICJjbGljayIsCiAgICAgICAgICAgIGFzeW5jIGZ1bmN0aW9uKCkgewoKICAgICAgICAgICAgICAgIHRyeSB7CgogICAgICAgICAgICAgICAgICAgIGJ1dHRvbi5kaXNhYmxlZCA9CiAgICAgICAgICAgICAgICAgICAgICAgIHRydWU7CgogICAgICAgICAgICAgICAgICAgIHN0YXR1cy50ZXh0Q29udGVudCA9CiAgICAgICAgICAgICAgICAgICAgICAgICJHb29nbGUgQWNjb3VudCDgtpHgtprgt5ngtrHgt4ogbG9naW4g4LeA4LeZ4La44LeS4Lax4LeKLi4uIjsKCgogICAgICAgICAgICAgICAgICAgIGF3YWl0IHNpZ25JbldpdGhQb3B1cCgKICAgICAgICAgICAgICAgICAgICAgICAgYXV0aCwKICAgICAgICAgICAgICAgICAgICAgICAgcHJvdmlkZXIKICAgICAgICAgICAgICAgICAgICApOwoKCiAgICAgICAgICAgICAgICAgICAgc3RhdHVzLnRleHRDb250ZW50ID0KICAgICAgICAgICAgICAgICAgICAgICAgIuKchSBMb2dpbiBzdWNjZXNzZnVsISI7CgoKICAgICAgICAgICAgICAgICAgICB3aW5kb3cubG9jYXRpb24uaHJlZiA9CiAgICAgICAgICAgICAgICAgICAgICAgICIvIjsKCgogICAgICAgICAgICAgICAgfQogICAgICAgICAgICAgICAgY2F0Y2ggKGVycm9yKSB7CgogICAgICAgICAgICAgICAgICAgIGNvbnNvbGUuZXJyb3IoCiAgICAgICAgICAgICAgICAgICAgICAgIGVycm9yCiAgICAgICAgICAgICAgICAgICAgKTsKCgogICAgICAgICAgICAgICAgICAgIGJ1dHRvbi5kaXNhYmxlZCA9CiAgICAgICAgICAgICAgICAgICAgICAgIGZhbHNlOwoKCiAgICAgICAgICAgICAgICAgICAgc3RhdHVzLnRleHRDb250ZW50ID0KICAgICAgICAgICAgICAgICAgICAgICAgIuKdjCBMb2dpbiBmYWlsZWQ6ICIgKwogICAgICAgICAgICAgICAgICAgICAgICBlcnJvci5tZXNzYWdlOwoKICAgICAgICAgICAgICAgIH0KCiAgICAgICAgICAgIH0KICAgICAgICApOwoKICAgIDwvc2NyaXB0PgoKPC9ib2R5PgoKPC9odG1sPg==").decode("utf-8")
+
+# ============================================================
+# Secrets / Gemini
+# ============================================================
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
+client = genai.Client(api_key=GEMINI_API_KEY) if GEMINI_API_KEY else None
+
+# ============================================================
+# Firebase Admin
+# Railway: set FIREBASE_SERVICE_ACCOUNT to the complete JSON
+# ============================================================
+def init_firebase():
+    if firebase_admin._apps:
+        return
+    raw = os.environ.get("FIREBASE_SERVICE_ACCOUNT", "").strip()
+    try:
+        if raw:
+            cred = credentials.Certificate(json.loads(raw))
+        elif os.path.exists("firebase-adminsdk.json"):
+            cred = credentials.Certificate("firebase-adminsdk.json")
+        else:
+            print("❌ Firebase Admin credentials not configured")
+            return
+        firebase_admin.initialize_app(cred)
+        print("🔥 Firebase Admin: ON")
+    except Exception as e:
+        print("❌ Firebase Admin error:", e)
+
+init_firebase()
+
+# ============================================================
+# Memory (embedded from memory.py)
+# ============================================================
+MEMORY_FOLDER = os.environ.get("MEMORY_FOLDER", "memory")
+os.makedirs(MEMORY_FOLDER, exist_ok=True)
+
+def get_memory_file(user_id):
+    safe = "".join(c for c in str(user_id) if c.isalnum() or c in "-_@.")
+    return os.path.join(MEMORY_FOLDER, f"{safe}.json")
+
+def load_memory(user_id):
+    path = get_memory_file(user_id)
+    if not os.path.exists(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except Exception as e:
+        print("❌ Memory load error:", e)
+        return []
+
+def save_memory(user_id, data):
+    with open(get_memory_file(user_id), "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=4)
+
+def add_memory(user_id, user_text, ai_answer):
+    memories = load_memory(user_id)
+    memories.append({"time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "user": user_text, "assistant": ai_answer})
+    save_memory(user_id, memories[-100:])
+
+def get_memory(user_id):
+    memories = load_memory(user_id)
+    if not memories:
+        return "No previous conversation."
+    return "".join(f"User: {x.get('user','')}\nAssistant: {x.get('assistant','')}\n\n" for x in memories[-20:])
+
+def get_all_memory(user_id):
+    return load_memory(user_id)
+
+def clear_memory(user_id):
+    save_memory(user_id, [])
+
+# ============================================================
+# Auth
+# ============================================================
+def verify_user():
+    header = request.headers.get("Authorization", "")
+    if not header.startswith("Bearer "):
+        return None
+    token = header.split("Bearer ", 1)[1].strip()
+    if not token:
+        return None
+    try:
+        if not firebase_admin._apps:
+            return None
+        return auth.verify_id_token(token)
+    except Exception as e:
+        print("❌ Firebase token error:", e)
+        return None
+
+# ============================================================
+# Pages
+# ============================================================
+@app.route("/")
+def home():
+    return Response(_INDEX, mimetype="text/html; charset=utf-8")
+
+@app.route("/index.html")
+def index_page():
+    return Response(_INDEX, mimetype="text/html; charset=utf-8")
+
+@app.route("/login")
+@app.route("/login.html")
+def login_page():
+    return Response(_LOGIN, mimetype="text/html; charset=utf-8")
+
+# ============================================================
+# Chat
+# ============================================================
+@app.route("/api/chat", methods=["POST"])
+def chat():
+    try:
+        user = verify_user()
+        if not user:
+            return jsonify(success=False, error="Authentication required"), 401
+        user_id = user.get("uid")
+        data = request.get_json(silent=True) or {}
+        user_text = str(data.get("message", "")).strip()
+        if not user_text:
+            return jsonify(success=False, error="Message is empty"), 400
+        if client is None:
+            return jsonify(success=False, error="GEMINI_API_KEY is not configured"), 500
+        prompt = f"""You are Maliya AI.
+You are a friendly personal AI assistant.
+Rules:
+- If the user speaks Sinhala, reply in Sinhala.
+- Be natural and helpful.
+- Keep answers reasonably concise because the answer may be spoken aloud.
+- Use previous conversation when useful.
+- Do not mention the memory system.
+- Do not reveal private user information.
+
+Previous conversation:
+{get_memory(user_id)}
+
+Current user message:
+{user_text}
+
+Answer the user."""
+        response = client.models.generate_content(model=MODEL, contents=prompt)
+        answer = (response.text or "").strip()
+        if not answer:
+            return jsonify(success=False, error="Gemini returned an empty answer"), 500
+        add_memory(user_id, user_text, answer)
+        return jsonify(success=True, answer=answer)
+    except Exception as e:
+        print("❌ CHAT ERROR:", e)
+        return jsonify(success=False, error=str(e)), 500
+
+# ============================================================
+# TTS
+# ============================================================
+TTS_VOICE = "si-LK-SameeraNeural"
+TTS_RATE = "+15%"
+TTS_VOLUME = "+0%"
+
+@app.route("/api/tts", methods=["POST"])
+def text_to_speech():
+    try:
+        if not verify_user():
+            return jsonify(success=False, error="Authentication required"), 401
+        data = request.get_json(silent=True) or {}
+        text = str(data.get("text", "")).strip()[:5000]
+        if not text:
+            return jsonify(success=False, error="Text is empty"), 400
+        filename = f"tts_{uuid.uuid4()}.mp3"
+        filepath = os.path.join("/tmp", filename)
+        async def generate():
+            await edge_tts.Communicate(text, TTS_VOICE, rate=TTS_RATE, volume=TTS_VOLUME).save(filepath)
+        asyncio.run(generate())
+        if not os.path.exists(filepath):
+            return jsonify(success=False, error="Voice file was not created"), 500
+        response = send_file(filepath, mimetype="audio/mpeg", as_attachment=False, download_name="maliya_ai.mp3")
+        @response.call_on_close
+        def cleanup():
+            try: os.remove(filepath)
+            except OSError: pass
+        return response
+    except Exception as e:
+        print("❌ TTS ERROR:", e)
+        return jsonify(success=False, error=str(e)), 500
+
+# ============================================================
+# Memory APIs
+# ============================================================
+@app.route("/api/memory", methods=["GET"])
+def memory_api():
+    try:
+        user = verify_user()
+        if not user:
+            return jsonify(success=False, error="Authentication required"), 401
+        return jsonify(success=True, memory=get_all_memory(user.get("uid")))
+    except Exception as e:
+        print("❌ MEMORY ERROR:", e)
+        return jsonify(success=False, error=str(e)), 500
+
+@app.route("/api/memory/clear", methods=["POST"])
+def clear_memory_api():
+    try:
+        user = verify_user()
+        if not user:
+            return jsonify(success=False, error="Authentication required"), 401
+        clear_memory(user.get("uid"))
+        return jsonify(success=True, message="Memory cleared")
+    except Exception as e:
+        print("❌ CLEAR MEMORY ERROR:", e)
+        return jsonify(success=False, error=str(e)), 500
+
+# ============================================================
+# Server
+# ============================================================
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", "5000"))
+    app.run(host="0.0.0.0", port=port, debug=False)
